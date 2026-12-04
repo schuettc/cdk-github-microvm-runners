@@ -245,6 +245,23 @@ describe('runnerSetConfigFor: resolveTarget', () => {
     ).toThrow('testmod: repo "c/z" is not under any org in SCOPE_JSON');
   });
 
+  it('orgs scope with repos: an org repo resolves to { org }, a listed repo to { owner, repo }', () => {
+    const { resolveTarget } = runnerSetConfigFor('testmod');
+    const scope = {
+      kind: 'orgs' as const,
+      orgs: ['a'],
+      repos: ['my-user/repo-x'],
+    };
+    expect(resolveTarget(scope, 'A/y')).toEqual({ org: 'a' });
+    expect(resolveTarget(scope, 'My-User/Repo-X')).toEqual({
+      owner: 'my-user',
+      repo: 'repo-x',
+    });
+    expect(() => resolveTarget(scope, 'my-user/other')).toThrow(
+      'testmod: repo "my-user/other" is not under any org in SCOPE_JSON',
+    );
+  });
+
   it('repos scope with a malformed repo (no slash) throws', () => {
     const { resolveTarget } = runnerSetConfigFor('testmod');
     expect(() =>
@@ -260,5 +277,17 @@ describe('isRepoInScope', () => {
     expect(isRepoInScope(scope, 'B/y')).toBe(true);
     expect(isRepoInScope(scope, 'c/z')).toBe(false);
     expect(isRepoInScope(scope, undefined)).toBe(false);
+  });
+
+  it('orgs scope with repos serves a repo in a listed org or on the list, and nothing else', () => {
+    const scope = {
+      kind: 'orgs' as const,
+      orgs: ['a'],
+      repos: ['my-user/repo-x'],
+    };
+    expect(isRepoInScope(scope, 'a/anything')).toBe(true);
+    expect(isRepoInScope(scope, 'MY-USER/repo-X')).toBe(true);
+    expect(isRepoInScope(scope, 'my-user/other')).toBe(false);
+    expect(isRepoInScope(scope, 'c/z')).toBe(false);
   });
 });

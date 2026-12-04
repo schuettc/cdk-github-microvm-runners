@@ -68,4 +68,38 @@ describe('RunnerScope', () => {
       JSON.stringify({ kind: 'orgs', orgs: ['org-a', 'org-b'] }),
     );
   });
+
+  it('orgs() with repos keeps kind orgs and carries both lists', () => {
+    const scope = RunnerScope.orgs(['org-a'], { repos: ['my-user/repo-a'] });
+    expect(scope.kind).toBe('orgs');
+    expect(scope.organizations).toEqual(['org-a']);
+    expect(scope.repositories).toEqual(['my-user/repo-a']);
+  });
+
+  it('orgs() rejects an empty repos list', () => {
+    expect(() => RunnerScope.orgs(['org-a'], { repos: [] })).toThrow(
+      /at least one repository/,
+    );
+  });
+
+  it('orgs() rejects a repos entry that is not owner/repo', () => {
+    expect(() => RunnerScope.orgs(['org-a'], { repos: ['bad'] })).toThrow(
+      /owner\/repo/,
+    );
+    expect(() =>
+      RunnerScope.orgs(['org-a'], { repos: ['owner/repo/extra'] }),
+    ).toThrow(/owner\/repo/);
+  });
+
+  it('toJson() serializes orgs scope with repos as { kind: orgs, orgs, repos }', () => {
+    expect(
+      RunnerScope.orgs(['org-a'], { repos: ['my-user/repo-a'] }).toJson(),
+    ).toBe(
+      JSON.stringify({
+        kind: 'orgs',
+        repos: ['my-user/repo-a'],
+        orgs: ['org-a'],
+      }),
+    );
+  });
 });

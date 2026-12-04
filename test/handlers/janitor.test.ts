@@ -1422,6 +1422,57 @@ describe('orgs scope fan-out', () => {
   });
 });
 
+describe('orgs scope with repos fan-out', () => {
+  it('reconciles an org runner against its org and a listed-repo runner against its repo', async () => {
+    setEnv({
+      SCOPE_JSON: JSON.stringify({
+        kind: 'orgs',
+        orgs: ['acme'],
+        repos: ['my-user/my-user-repo'],
+      }),
+    });
+    setRunnerSetVms([{ microvmId: 'mvm-1' }, { microvmId: 'mvm-2' }]);
+    setTableRows([
+      normalRow({
+        runnerName: 'microvm-runner-x-aaaa1111',
+        microvmId: 'mvm-1',
+        repo: 'acme/widgets',
+      }),
+      normalRow({
+        runnerName: 'microvm-runner-x-bbbb2222',
+        microvmId: 'mvm-2',
+        repo: 'my-user/my-user-repo',
+      }),
+    ]);
+    listRunnersMock.mockImplementation(async (target) =>
+      'org' in target
+        ? [
+            githubRunner({
+              id: 1,
+              name: 'microvm-runner-x-aaaa1111',
+              busy: true,
+            }),
+          ]
+        : [
+            githubRunner({
+              id: 2,
+              name: 'microvm-runner-x-bbbb2222',
+              busy: true,
+            }),
+          ],
+    );
+
+    await handler();
+
+    expect(listRunnersMock).toHaveBeenCalledWith({ org: 'acme' });
+    expect(listRunnersMock).toHaveBeenCalledWith({
+      owner: 'my-user',
+      repo: 'my-user-repo',
+    });
+    expect(mvmMock.commandCalls(TerminateMicrovmCommand)).toHaveLength(0);
+  });
+});
+
 describe('image version pruning', () => {
   function versionSummary(overrides: {
     imageVersion: string;
@@ -3262,6 +3313,47 @@ describe('queued-job-age measurement (queuedJobAgeAlarm backing)', () => {
         [{ org: 'globex' }, 'gadgets'],
       ]),
     );
+    expect(classEnvelope(logSpy, 'microvm')?.QueuedJobs).toBe(2);
+    logSpy.mockRestore();
+  });
+
+  it("orgs scope with repos scans the orgs' installation repos and each listed repo outside them", async () => {
+    setEnv({
+      SCOPE_JSON: JSON.stringify({
+        kind: 'orgs',
+        orgs: ['acme'],
+        repos: ['my-user/my-user-repo', 'ACME/widgets'],
+      }),
+    });
+    listInstallationReposMock.mockResolvedValue([
+      { owner: 'acme', repo: 'widgets' },
+    ]);
+    queuedRunsPage([{ id: 11, status: 'queued', createdAt: undefined }]);
+    jobsPage([
+      {
+        id: 101,
+        status: 'queued',
+        labels: ['self-hosted', 'microvm'],
+        startedAt: undefined,
+        createdAt: isoMinusSeconds(120),
+      },
+    ]);
+    const logSpy = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+
+    await handler();
+
+    expect(listInstallationReposMock).toHaveBeenCalledTimes(1);
+    expect(listInstallationReposMock).toHaveBeenCalledWith({ org: 'acme' });
+    const scanned = listWorkflowRunsMock.mock.calls.map((c) => [c[0], c[2]]);
+    expect(scanned).toEqual(
+      expect.arrayContaining([
+        [{ org: 'acme' }, 'widgets'],
+        [{ owner: 'my-user', repo: 'my-user-repo' }, 'my-user-repo'],
+      ]),
+    );
+    // acme/widgets is scanned once, under its org, not again as a listed repo.
     expect(classEnvelope(logSpy, 'microvm')?.QueuedJobs).toBe(2);
     logSpy.mockRestore();
   });

@@ -1897,6 +1897,47 @@ Which of the VPC's subnets the connector's ENIs land in.
 
 ---
 
+### RunnerScopeOrgsOptions <a name="RunnerScopeOrgsOptions" id="cdk-github-microvm-runners.RunnerScopeOrgsOptions"></a>
+
+Options for `RunnerScope.orgs()`.
+
+#### Initializer <a name="Initializer" id="cdk-github-microvm-runners.RunnerScopeOrgsOptions.Initializer"></a>
+
+```typescript
+import { RunnerScopeOrgsOptions } from 'cdk-github-microvm-runners'
+
+const runnerScopeOrgsOptions: RunnerScopeOrgsOptions = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#cdk-github-microvm-runners.RunnerScopeOrgsOptions.property.repos">repos</a></code> | <code>string[]</code> | Repositories, as `owner/repo`, served in addition to every repository in the listed organizations. |
+
+---
+
+##### `repos`<sup>Optional</sup> <a name="repos" id="cdk-github-microvm-runners.RunnerScopeOrgsOptions.property.repos"></a>
+
+```typescript
+public readonly repos: string[];
+```
+
+- *Type:* string[]
+- *Default:* only the repositories in the listed organizations
+
+Repositories, as `owner/repo`, served in addition to every repository in the listed organizations.
+
+A job from one of these registers its runner on
+the repository itself, so its owner can be a personal account, which has
+no organization-level runners.
+
+Install the runner set's GitHub App on each repository, and give the App
+repository `Administration: write` as well as organization
+`Self-hosted runners: write`.
+
+---
+
 ## Classes <a name="Classes" id="Classes"></a>
 
 ### ConsoleLogs <a name="ConsoleLogs" id="cdk-github-microvm-runners.ConsoleLogs"></a>
@@ -3833,7 +3874,7 @@ Subnet selection for the built connector, set only for a `vpc()` network.
 
 ### RunnerScope <a name="RunnerScope" id="cdk-github-microvm-runners.RunnerScope"></a>
 
-Which GitHub scope registered runners are visible to: an entire organization, several organizations, or an explicit list of `owner/repo` repositories.
+Which GitHub scope registered runners are visible to: an entire organization, several organizations (optionally with extra `owner/repo` repositories), or an explicit list of `owner/repo` repositories.
 
 Build one with the static factories below; the constructor is private.
 
@@ -3898,7 +3939,7 @@ const orgScope = RunnerScope.org('my-org');
 ```typescript
 import { RunnerScope } from 'cdk-github-microvm-runners'
 
-RunnerScope.orgs(orgs: string[])
+RunnerScope.orgs(orgs: string[], options?: RunnerScopeOrgsOptions)
 ```
 
 Runners are registered at the organization level in each listed organization: one runner set serving several organizations.
@@ -3908,16 +3949,29 @@ runner registers in the organization that owns the job's repository.
 
 Install the runner set's GitHub App on every listed organization.
 
+Pass `repos` to serve individual repositories outside those
+organizations as well, such as one on a personal account. A job from one
+of them registers its runner on that repository.
+
 *Example*
 
 ```typescript
 const multiOrgScope = RunnerScope.orgs(['my-org', 'my-other-org']);
+const mixedScope = RunnerScope.orgs(['my-org'], {
+  repos: ['my-user/my-user-repo'],
+});
 ```
 
 
 ###### `orgs`<sup>Required</sup> <a name="orgs" id="cdk-github-microvm-runners.RunnerScope.orgs.parameter.orgs"></a>
 
 - *Type:* string[]
+
+---
+
+###### `options`<sup>Optional</sup> <a name="options" id="cdk-github-microvm-runners.RunnerScope.orgs.parameter.options"></a>
+
+- *Type:* <a href="#cdk-github-microvm-runners.RunnerScopeOrgsOptions">RunnerScopeOrgsOptions</a>
 
 ---
 
@@ -3951,7 +4005,7 @@ const repoScope = RunnerScope.repos(['my-org/api', 'my-org/web']);
 | <code><a href="#cdk-github-microvm-runners.RunnerScope.property.kind">kind</a></code> | <code><a href="#cdk-github-microvm-runners.RunnerScopeKind">RunnerScopeKind</a></code> | Whether this scope is an organization, several organizations, or a list of repositories. |
 | <code><a href="#cdk-github-microvm-runners.RunnerScope.property.organization">organization</a></code> | <code>string</code> | The organization, for a scope built with `RunnerScope.org()`. |
 | <code><a href="#cdk-github-microvm-runners.RunnerScope.property.organizations">organizations</a></code> | <code>string[]</code> | The organizations, for a scope built with `RunnerScope.orgs()`. |
-| <code><a href="#cdk-github-microvm-runners.RunnerScope.property.repositories">repositories</a></code> | <code>string[]</code> | The `owner/repo` list, for a scope built with `RunnerScope.repos()`. |
+| <code><a href="#cdk-github-microvm-runners.RunnerScope.property.repositories">repositories</a></code> | <code>string[]</code> | The `owner/repo` list, for a scope built with `RunnerScope.repos()`, or `RunnerScope.orgs()` with `repos`. |
 
 ---
 
@@ -3999,7 +4053,7 @@ public readonly repositories: string[];
 
 - *Type:* string[]
 
-The `owner/repo` list, for a scope built with `RunnerScope.repos()`.
+The `owner/repo` list, for a scope built with `RunnerScope.repos()`, or `RunnerScope.orgs()` with `repos`.
 
 ---
 
@@ -4375,7 +4429,7 @@ Which GitHub scope a `RunnerScope` represents.
 | --- | --- |
 | <code><a href="#cdk-github-microvm-runners.RunnerScopeKind.ORG">ORG</a></code> | Runners are registered at the organization level. |
 | <code><a href="#cdk-github-microvm-runners.RunnerScopeKind.REPOS">REPOS</a></code> | Runners are registered against an explicit list of repositories. |
-| <code><a href="#cdk-github-microvm-runners.RunnerScopeKind.ORGS">ORGS</a></code> | Runners are registered at the organization level, in each of several organizations. |
+| <code><a href="#cdk-github-microvm-runners.RunnerScopeKind.ORGS">ORGS</a></code> | Runners are registered at the organization level, in each of several organizations, and on each listed repository outside them. |
 
 ---
 
@@ -4395,7 +4449,7 @@ Runners are registered against an explicit list of repositories.
 
 ##### `ORGS` <a name="ORGS" id="cdk-github-microvm-runners.RunnerScopeKind.ORGS"></a>
 
-Runners are registered at the organization level, in each of several organizations.
+Runners are registered at the organization level, in each of several organizations, and on each listed repository outside them.
 
 ---
 
