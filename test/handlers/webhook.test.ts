@@ -584,6 +584,24 @@ describe('scope enforcement (the repository a delivery names must be one this ru
     expect(sqsMock.commandCalls(SendMessageCommand)).toHaveLength(1);
   });
 
+  it('orgs scope with repos: a listed repository outside the orgs is queued, its sibling is ignored', async () => {
+    setEnv({
+      SCOPE_JSON: JSON.stringify({
+        kind: 'orgs',
+        orgs: ['acme'],
+        repos: ['my-user/my-user-repo'],
+      }),
+    });
+
+    const listed = await handler(
+      signedQueuedEvent('my-user/my-user-repo') as never,
+    );
+    expect(JSON.parse(listed.body)).toEqual({ queued: true });
+    const sibling = await handler(signedQueuedEvent('my-user/other') as never);
+    expect(JSON.parse(sibling.body)).toEqual({ ignored: true });
+    expect(sqsMock.commandCalls(SendMessageCommand)).toHaveLength(1);
+  });
+
   it('scope is checked BEFORE labels, so an out-of-scope repo is ignored even when its labels match', async () => {
     // Ordering matters for what an attacker learns: checking labels first
     // would let an out-of-scope repository probe which labels this runner set

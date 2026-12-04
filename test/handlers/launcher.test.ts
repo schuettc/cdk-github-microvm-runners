@@ -453,6 +453,27 @@ describe('launch: happy path', () => {
     );
   });
 
+  it('registers a listed repo against the repo when SCOPE_JSON kind=orgs carries repos', async () => {
+    setEnv({
+      SCOPE_JSON: JSON.stringify({
+        kind: 'orgs',
+        orgs: ['acme'],
+        repos: ['my-user/my-user-repo'],
+      }),
+    });
+    const event = batchEvent([
+      sqsRecord('m1', launchMessage({ repo: 'my-user/my-user-repo' })),
+    ]);
+
+    await handler(event, {} as never, undefined as never);
+
+    expect(generateJitConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: { owner: 'my-user', repo: 'my-user-repo' },
+      }),
+    );
+  });
+
   it('selects the last matching SIZE_CLASSES_JSON key when multiple labels match (largest wins)', async () => {
     const event = batchEvent([
       sqsRecord('m1', launchMessage({ labels: ['microvm', 'microvm-8gb'] })),

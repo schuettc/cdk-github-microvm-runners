@@ -43,8 +43,10 @@ them.
 `RunnerScope.org('acme')` serves every repository in that organization.
 `RunnerScope.orgs(['acme', 'globex'])` serves every repository in either
 organization, and registers each runner in the organization that owns the job's
-repository. `RunnerScope.repos(['acme/api', 'acme/web'])` serves those two and
-nothing else. Matching is case-insensitive, as GitHub is.
+repository. `RunnerScope.orgs(['acme'], { repos: ['jdoe/tools'] })` serves
+every repository in `acme` and the one repository `jdoe/tools`, whose runner
+registers on that repository. `RunnerScope.repos(['acme/api', 'acme/web'])`
+serves those two and nothing else. Matching is case-insensitive, as GitHub is.
 
 ### Public repositories
 

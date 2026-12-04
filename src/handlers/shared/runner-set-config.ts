@@ -21,7 +21,7 @@
  */
 import type { ScopeTarget } from './github-client.js';
 
-/** Parsed `SCOPE_JSON` env var: which GitHub scope (one org, several orgs, or explicit repos) is visible to this runner set. */
+/** Parsed `SCOPE_JSON` env var: which GitHub scope (one org, several orgs with optional extra repos, or explicit repos) is visible to this runner set. */
 export interface ScopeConfig {
   kind: 'org' | 'orgs' | 'repos';
   org?: string;
@@ -192,9 +192,12 @@ export function isRepoInScope(
     return eqFold(owner, scope.org);
   }
   // A multi-org set serves every repository under any of its orgs, by the
-  // same owner check.
+  // same owner check, plus each repository it lists by name.
   if (scope.kind === 'orgs') {
-    return (scope.orgs ?? []).some((org) => eqFold(owner, org));
+    return (
+      (scope.orgs ?? []).some((org) => eqFold(owner, org)) ||
+      (scope.repos ?? []).some((allowed) => eqFold(allowed, repo))
+    );
   }
   return (scope.repos ?? []).some((allowed) => eqFold(allowed, repo));
 }
@@ -290,12 +293,19 @@ export function runnerSetConfigFor(moduleName: string): RunnerSetConfig {
       }
       const owner = repoOwner(repo);
       const org = (scope.orgs ?? []).find((o) => eqFold(o, owner));
-      if (!org) {
-        throw new Error(
-          `${moduleName}: repo "${repo}" is not under any org in SCOPE_JSON`,
-        );
+      if (org) {
+        return { org };
       }
-      return { org };
+      // A repository listed outside the orgs registers on itself, spelled as
+      // SCOPE_JSON lists it for the same one-cache-key reason.
+      const listed = (scope.repos ?? []).find((r) => eqFold(r, repo));
+      if (listed) {
+        const [listedOwner, listedName] = listed.split('/');
+        return { owner: listedOwner, repo: listedName };
+      }
+      throw new Error(
+        `${moduleName}: repo "${repo}" is not under any org in SCOPE_JSON`,
+      );
     }
     if (!repo) {
       throw new Error(

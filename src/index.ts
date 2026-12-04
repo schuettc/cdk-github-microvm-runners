@@ -1,6 +1,7 @@
 export { SUPPORTED_REGIONS, validateRegion } from './regions.js';
 export { MicrovmSize } from './types/microvm-size.js';
 export { RunnerScope, RunnerScopeKind } from './types/runner-scope.js';
+export type { RunnerScopeOrgsOptions } from './types/runner-scope.js';
 export { RunnerVersion } from './types/runner-version.js';
 export { RunnerNetwork, RunnerNetworkKind } from './types/runner-network.js';
 export type { RunnerNetworkVpcOptions } from './types/runner-network.js';
