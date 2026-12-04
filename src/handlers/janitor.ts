@@ -1748,7 +1748,7 @@ function queuedJobAgeSeconds(
   return Math.max(0, Math.floor((nowMs - originMs) / 1000));
 }
 
-/** The repos this sweep scans for queued jobs: every installation repo of the org (org scope) or of each listed org (orgs scope), or the configured repos (repos scope). */
+/** The repos this sweep scans for queued jobs: every installation repo of the org (org scope) or of each listed org plus each listed repo outside them (orgs scope), or the configured repos (repos scope). */
 async function reposToScan(ctx: JanitorContext): Promise<RepoToScan[]> {
   if (ctx.scope.kind === 'org') {
     const target = resolveTarget(ctx.scope);
@@ -1776,6 +1776,14 @@ async function reposToScan(ctx: JanitorContext): Promise<RepoToScan[]> {
             err: serializeError(err),
           }),
         );
+      }
+    }
+    // Each listed repository outside the orgs, against its own repo target;
+    // one under a listed org is already in that org's installation repos.
+    for (const full of ctx.scope.repos ?? []) {
+      const target = resolveTarget(ctx.scope, full);
+      if ('owner' in target) {
+        scan.push({ owner: target.owner, repo: target.repo, target });
       }
     }
     return scan;

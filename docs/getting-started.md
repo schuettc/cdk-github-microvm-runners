@@ -173,6 +173,14 @@ must be public to be installed outside the organization that owns it). The
 other organizations need nothing else: the runner set registers each job's
 runner in the organization that owns the job's repository.
 
+`RunnerScope.orgs([...], { repos: [...] })` also serves the listed
+repositories outside those organizations, such as one on a personal account,
+which has no organization-level runners. A job from one of them registers its
+runner on the repository, so the App needs repository `Administration: write`
+as well as organization `self-hosted runners: write`. Add that permission in
+the App's settings after setup, accept it on each installation, and install the
+App on each listed repository's account.
+
 From a clone of this repository, `node scripts/setup-github-app.mjs` takes the
 same flags.
 
