@@ -125,7 +125,18 @@ jobs:
           # Fixed-string match/replace via a tiny sed program built from the two
           # validated versions — no regex metacharacters can appear in X.Y.Z.
           sed -i "s|$needle|$replacement|" "$file"
-          git diff --stat "$file"
+          # The two tests that pin the default move with it, or the bump PR's
+          # own CI fails: the library-default test and the default Dockerfile
+          # snapshot (which carries the runner version).
+          test_file=test/types/runner-version.test.ts
+          count=$(grep -cF "toBe('$CURRENT')" "$test_file" || true)
+          if [ "$count" != "1" ]; then
+            echo "Expected exactly one pinned default for $CURRENT in $test_file, found $count" >&2
+            exit 1
+          fi
+          sed -i "s|the library default is $CURRENT'|the library default is $LATEST'|; s|toBe('$CURRENT')|toBe('$LATEST')|" "$test_file"
+          pnpm exec jest test/image/dockerfile-template.test.ts -u
+          git diff --stat
 
       # A fixed branch name per version means create-pull-request updates the
       # existing branch/PR when one is already open for this version, rather than
@@ -147,7 +158,7 @@ jobs:
             - Published: ${{ steps.check.outputs.publish_date }}
             - **Install-by deadline: ${{ steps.check.outputs.deadline }}** (30 days after publication). GitHub stops queuing jobs to runners still on an older release after this date.
 
-            This rewrites `DEFAULT_RUNNER_VERSION` in `src/image/default-runner-version.ts`. Merging goes through the normal gate — a runner release can break the in-VM agent, so `just verify` plus the smoke test is the check. **Do not auto-merge.**
+            This rewrites `DEFAULT_RUNNER_VERSION` in `src/image/default-runner-version.ts`, the library-default test and the default Dockerfile snapshot. Merging goes through the normal gate — a runner release can break the in-VM agent, so `just verify` plus the smoke test is the check. **Do not auto-merge.**
 
             ------
 
