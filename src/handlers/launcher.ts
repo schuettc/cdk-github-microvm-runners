@@ -984,8 +984,13 @@ function logLaunchOutcome(params: {
  * or two; a job that should have launched and did not costs a developer their
  * afternoon.
  *
- * `getWorkflowJob` returns `undefined` on a 404. That is treated as gone: the
- * job was deleted, or its run was, and there is nothing left to run it on.
+ * `getWorkflowJob` returns `undefined` on a 404, and that is NOT treated as
+ * gone: it fails open like every other unknown. GitHub answers 404 for a job
+ * read about a second after its webhook, before the job is visible on the
+ * REST API (found live 2026-12-09: 87 launches skipped in a week, and all 83
+ * readable jobs existed and ran later, 41 after waiting over 2 minutes for
+ * another job's VM). A job that really was deleted costs one idle VM, which
+ * the janitor's idle rule reaps.
  *
  * A `completed` job is NOT automatically gone, and that is the subtle part.
  * Runners are a POOL: a JIT runner is not bound to the job whose launch
@@ -1040,14 +1045,25 @@ async function skipCancelledJob(
   // some other runner already took it, which is equally a reason not to launch
   // — but it is not what this guard is for, and a duplicate delivery is
   // already handled by the launch claim, so it is left alone here.
-  if (job && job.status !== 'completed') {
+  if (!job) {
+    console.log(
+      JSON.stringify({
+        msg: 'launcher: job not visible on GitHub yet, launching',
+        repo: message.repo,
+        jobId: message.jobId,
+        sizeClass,
+      }),
+    );
+    return false;
+  }
+  if (job.status !== 'completed') {
     return false;
   }
   // Completed, but a runner served it: that runner came out of this runner
   // set's pool, so supply is down one while demand may not be. Launch, and let
   // the fresh runner be claimed by whichever job is still queued. See the
   // module doc above for the burst this comes from.
-  if (job?.runnerName) {
+  if (job.runnerName) {
     console.log(
       JSON.stringify({
         msg: 'launcher: job already served by a pool runner, launching to restore supply',
@@ -1063,8 +1079,8 @@ async function skipCancelledJob(
   console.log('launcher: job is no longer queued, skipping the launch', {
     repo: message.repo,
     jobId: message.jobId,
-    status: job?.status ?? 'gone',
-    conclusion: job?.conclusion ?? 'gone',
+    status: job.status,
+    conclusion: job.conclusion,
     sizeClass,
   });
   emitLaunchMetrics({
@@ -1145,9 +1161,9 @@ async function handleLaunch(message: LaunchMessage): Promise<void> {
   // sit for minutes, and this reads GitHub's view at the moment the launch is
   // finally processed rather than when it was enqueued.
   //
-  // Anything other than a definite "this job is gone" proceeds with the
-  // launch. A failed read must never cancel a legitimate job, so the error
-  // path below deliberately falls through — see `skipCancelledJob`.
+  // Anything other than a definite "this job was cancelled while queued"
+  // proceeds with the launch. A failed read or a 404 must never cancel a
+  // legitimate job, so both deliberately fall through — see `skipCancelledJob`.
   if (await skipCancelledJob(message, sizeClass, runnerSetId)) {
     return;
   }

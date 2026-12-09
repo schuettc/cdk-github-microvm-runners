@@ -2631,7 +2631,7 @@ alarm that could only ever page on missing data.
 
 | **Name** | **Description** |
 | --- | --- |
-| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.cancelledBeforeLaunch">cancelledBeforeLaunch</a></code> | Launches skipped because the job had already stopped waiting for a runner by the time the launch was processed — cancelled, or its run deleted. |
+| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.cancelledBeforeLaunch">cancelledBeforeLaunch</a></code> | Launches skipped because the job had already stopped waiting for a runner by the time the launch was processed: cancelled while still queued. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.capacityRejected">capacityRejected</a></code> | Launches the MicroVM service rejected for capacity. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.capacityRejectedAlarm">capacityRejectedAlarm</a></code> | Alarm when the MicroVM service is rejecting a runner class's launches for capacity — the class's quota signal. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.coldBoot">coldBoot</a></code> | Launches served by booting a new VM, because no warm VM was available or the class keeps no warm pool. |
@@ -2672,7 +2672,7 @@ alarm that could only ever page on missing data.
 public cancelledBeforeLaunch(runnerClassLabel: string): Metric
 ```
 
-Launches skipped because the job had already stopped waiting for a runner by the time the launch was processed — cancelled, or its run deleted.
+Launches skipped because the job had already stopped waiting for a runner by the time the launch was processed: cancelled while still queued.
 
 No VM is booted for these, so a rising count is work avoided rather than
 work lost. It tracks how often jobs are cancelled while still queued,
