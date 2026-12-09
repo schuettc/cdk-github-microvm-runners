@@ -644,7 +644,7 @@ export class GithubMicrovmRunnersMetrics {
 
   /**
    * Launches skipped because the job had already stopped waiting for a runner
-   * by the time the launch was processed — cancelled, or its run deleted.
+   * by the time the launch was processed: cancelled while still queued.
    *
    * No VM is booted for these, so a rising count is work avoided rather than
    * work lost. It tracks how often jobs are cancelled while still queued,
