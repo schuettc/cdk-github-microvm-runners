@@ -86,7 +86,7 @@ MicroVM memory quota, or its own `maxConcurrentVms`;
 [Service quotas](service-quotas.md) covers that ceiling and how to raise it.
 
 `cancelledBeforeLaunch` counts jobs that stopped waiting for a runner before
-their launch was processed — cancelled, or their run deleted. Nothing is booted
+their launch was processed: cancelled while still queued. Nothing is booted
 for these, so a rising count is work avoided rather than work lost. It is
 routine on a repository using concurrency groups, where every re-push cancels
 the run it superseded. A count that dwarfs `coldBoot` says the workflows

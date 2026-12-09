@@ -1055,16 +1055,32 @@ describe('launch: per-launch metrics', () => {
     expect(mvmMock.commandCalls(RunMicrovmCommand)).toHaveLength(1);
   });
 
-  it('a job GitHub no longer knows about (404) is not launched', async () => {
-    // getWorkflowJob returns undefined on a 404 — the job or its run was
-    // deleted. There is nothing left to run.
+  it('a job GitHub does not show yet (404) still launches', async () => {
+    // Found live 2026-12-09: GitHub answers 404 for a job read about a second
+    // after its webhook. All 83 readable jobs skipped that way in a week
+    // existed and ran later, 41 of them after waiting over 2 minutes for some
+    // other job's VM. A 404 here is "not visible yet", not "deleted", so it
+    // fails open like every other unknown.
+    const logSpy = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
     getWorkflowJobMock.mockResolvedValue(undefined);
     const event = batchEvent([sqsRecord('m1', launchMessage())]);
 
     const res = await handler(event, {} as never, undefined as never);
 
     expect(res).toEqual({ batchItemFailures: [] });
-    expect(mvmMock.commandCalls(RunMicrovmCommand)).toHaveLength(0);
+    expect(mvmMock.commandCalls(RunMicrovmCommand)).toHaveLength(1);
+    const notVisible = logSpy.mock.calls
+      .map(([first]) => (typeof first === 'string' ? first : ''))
+      .find((line) =>
+        line.includes('launcher: job not visible on GitHub yet, launching'),
+      );
+    expect(notVisible).toBeDefined();
+    const parsed = JSON.parse(notVisible as string);
+    expect(parsed.repo).toBe('acme/widgets');
+    expect(parsed.jobId).toBe(1001);
+    logSpy.mockRestore();
   });
 
   it('FAILS OPEN: a failed job check still launches', async () => {
