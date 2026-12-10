@@ -20,8 +20,8 @@ describe('RunnerVersion', () => {
     expect(RunnerVersion.of('2.319.1').version).toBe('2.319.1');
   });
 
-  it('the library default is 2.338.2', () => {
-    expect(DEFAULT_RUNNER_VERSION).toBe('2.338.2');
+  it('the library default is 2.339.0', () => {
+    expect(DEFAULT_RUNNER_VERSION).toBe('2.339.0');
   });
 
   it.each([
