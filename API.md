@@ -755,7 +755,7 @@ const githubMicrovmRunnersProps: GithubMicrovmRunnersProps = { ... }
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.idleRunnerGraceSeconds">idleRunnerGraceSeconds</a></code> | <code>number</code> | How many seconds a registered runner may sit idle before the janitor's two-strike sweep treats it as stuck. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.imageLogs">imageLogs</a></code> | <code><a href="#cdk-github-microvm-runners.ImageLogs">ImageLogs</a></code> | Where build-time image logs go: the Docker build layers and the ready-probe banner from each image build. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.janitorInterval">janitorInterval</a></code> | <code>aws-cdk-lib.Duration</code> | How often the janitor sweep runs. |
-| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.keepImageVersions">keepImageVersions</a></code> | <code>number</code> | How many MicroVM image versions to keep per runner class. |
+| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.keepImageVersions">keepImageVersions</a></code> | <code>number</code> | How many of each image's newest versions the janitor always keeps. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.lambdaMemorySize">lambdaMemorySize</a></code> | <code>number</code> | Memory, in MiB, for the handler Lambdas: the webhook, the launcher, the janitor, and the warm pool. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.logRetention">logRetention</a></code> | <code>aws-cdk-lib.aws_logs.RetentionDays</code> | Retention for the CloudWatch log groups this construct creates: the handler Lambda log groups and, when console capture is on, the VM console group. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersProps.property.maxConcurrentVms">maxConcurrentVms</a></code> | <code>number</code> | Maximum number of MicroVMs this runner set runs at once. |
@@ -950,11 +950,13 @@ public readonly keepImageVersions: number;
 ```
 
 - *Type:* number
-- *Default:* 5
+- *Default:* 2
 
-How many MicroVM image versions to keep per runner class.
+How many of each image's newest versions the janitor always keeps.
 
-The janitor prunes inactive versions past this count.
+It also keeps the version the launcher uses and any version a MicroVM that
+isn't terminated is on, and deletes every other version whatever its
+status, at most one per image per sweep.
 
 ---
 
@@ -2639,7 +2641,7 @@ alarm that could only ever page on missing data.
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.deadLetterQueueDepth">deadLetterQueueDepth</a></code> | Messages sitting in the dead-letter queue: a launch or terminate intent SQS gave up redriving. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.deadLetterQueueNotEmptyAlarm">deadLetterQueueNotEmptyAlarm</a></code> | Alarm when the dead-letter queue is not empty, meaning SQS gave up redriving a launch or terminate intent. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.errors">errors</a></code> | Janitor sweep count: failures on individual VMs, rows, or image versions during a sweep. |
-| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.imageVersionsPruned">imageVersionsPruned</a></code> | Janitor sweep count: inactive MicroVM image versions pruned past `keepImageVersions`. |
+| <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.imageVersionsPruned">imageVersionsPruned</a></code> | Janitor sweep count: MicroVM image versions deleted because none of the launcher, the newest `keepImageVersions` or a live VM needs them (at most one per image per sweep). |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.lifetimeKills">lifetimeKills</a></code> | Janitor sweep count: VMs terminated for having run longer than `maxJobDuration` plus the platform's own grace. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.oldestQueuedJobSeconds">oldestQueuedJobSeconds</a></code> | Janitor per-class gauge (seconds): how long the oldest queued job this class owns has waited, measured read-only each sweep, or 0 when the class has nothing queued. |
 | <code><a href="#cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.orphansReaped">orphansReaped</a></code> | Janitor sweep count: running VMs that belong to this runner set but have no row in the runner table, reaped once a second sweep has seen the same VM unaccounted for. |
@@ -2844,7 +2846,7 @@ The sweep isolates each one and still completes.
 public imageVersionsPruned(): Metric
 ```
 
-Janitor sweep count: inactive MicroVM image versions pruned past `keepImageVersions`.
+Janitor sweep count: MicroVM image versions deleted because none of the launcher, the newest `keepImageVersions` or a live VM needs them (at most one per image per sweep).
 
 ##### `lifetimeKills` <a name="lifetimeKills" id="cdk-github-microvm-runners.GithubMicrovmRunnersMetrics.lifetimeKills"></a>
 

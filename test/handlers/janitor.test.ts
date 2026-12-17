@@ -32,7 +32,11 @@ jest.mock('../../src/handlers/shared/github-client.js', () => ({
   listWorkflowRunJobs: jest.fn(),
 }));
 
-import { _resetCachesForTesting, handler } from '../../src/handlers/janitor.js';
+import {
+  _resetCachesForTesting,
+  handler,
+  planImagePrune,
+} from '../../src/handlers/janitor.js';
 import {
   deleteRunner,
   getRunner,
@@ -1474,61 +1478,239 @@ describe('orgs scope with repos fan-out', () => {
 });
 
 describe('image version pruning', () => {
-  function versionSummary(overrides: {
-    imageVersion: string;
-    status: 'ACTIVE' | 'INACTIVE';
-    createdAtOffsetSeconds: number;
-  }) {
+  const IMAGE_ARN_LARGE =
+    'arn:aws:lambda:us-east-1:1:microvm-image:large-image';
+
+  /** An `ACTIVE` version, `n` seconds old: every real MicroVM image version is `ACTIVE`. */
+  function activeVersion(
+    imageVersion: string,
+    ageSeconds: number,
+    imageArn = IMAGE_ARN_DEFAULT,
+  ) {
     return {
       baseImageArn: 'arn:aws:lambda:us-east-1:1:microvm-image:base',
       buildRoleArn: 'arn:aws:iam::1:role/build',
       codeArtifact: { uri: 's3://bucket/key' },
-      imageArn: IMAGE_ARN_DEFAULT,
-      imageVersion: overrides.imageVersion,
+      imageArn,
+      imageVersion,
       state: 'SUCCESSFUL' as const,
-      status: overrides.status,
-      createdAt: new Date(NOW_MS - overrides.createdAtOffsetSeconds * 1000),
+      status: 'ACTIVE' as const,
+      createdAt: new Date(NOW_MS - ageSeconds * 1000),
     };
   }
 
-  it('keeps the newest KEEP_IMAGE_VERSIONS versions regardless of status, deletes only INACTIVE versions beyond that', async () => {
-    setEnv({ KEEP_IMAGE_VERSIONS: '3' });
-    mvmMock.on(ListMicrovmImageVersionsCommand).resolves({
-      items: [
-        versionSummary({
-          imageVersion: 'v5',
-          status: 'ACTIVE',
-          createdAtOffsetSeconds: 10,
-        }),
-        versionSummary({
-          imageVersion: 'v4',
-          status: 'INACTIVE',
-          createdAtOffsetSeconds: 20,
-        }),
-        versionSummary({
-          imageVersion: 'v3',
-          status: 'INACTIVE',
-          createdAtOffsetSeconds: 30,
-        }),
-        // beyond newest 3:
-        versionSummary({
-          imageVersion: 'v2',
-          status: 'INACTIVE',
-          createdAtOffsetSeconds: 40,
-        }),
-        versionSummary({
-          imageVersion: 'v1',
-          status: 'ACTIVE',
-          createdAtOffsetSeconds: 50,
-        }),
-      ],
+  /** `v1` (oldest) .. `v<n>` (newest), all `ACTIVE`. */
+  function activeVersions(n: number, imageArn = IMAGE_ARN_DEFAULT) {
+    return Array.from({ length: n }, (_, i) =>
+      activeVersion(`v${i + 1}`, (n - i) * 100, imageArn),
+    );
+  }
+
+  function setVersions(
+    items: ReturnType<typeof activeVersion>[],
+    imageArn = IMAGE_ARN_DEFAULT,
+  ): void {
+    mvmMock
+      .on(ListMicrovmImageVersionsCommand, { imageIdentifier: imageArn })
+      .resolves({ items });
+  }
+
+  /** The VMs `ListMicrovms` returns when filtered to `imageArn` (the account-wide listing stays empty). */
+  function setImageVms(
+    vms: { microvmId: string; state: string; imageVersion?: string }[],
+    imageArn = IMAGE_ARN_DEFAULT,
+  ): void {
+    mvmMock.on(ListMicrovmsCommand, { imageIdentifier: imageArn }).resolves({
+      items: vms.map((v) => ({
+        microvmId: v.microvmId,
+        state: v.state as never,
+        imageArn,
+        imageVersion: v.imageVersion,
+        startedAt: new Date(NOW_MS - 60_000),
+      })),
     });
+  }
+
+  function deletedVersions(): { image: string; version: string }[] {
+    return mvmMock.commandCalls(DeleteMicrovmImageVersionCommand).map((c) => ({
+      image: c.args[0].input.imageIdentifier ?? '',
+      version: c.args[0].input.imageVersion ?? '',
+    }));
+  }
+
+  describe('planImagePrune', () => {
+    it('ignores status and returns, oldest first, every version not pinned, not among the newest keep and not on a live VM', () => {
+      const versions = [
+        { imageVersion: 'v6', createdAt: new Date(NOW_MS - 100_000) },
+        { imageVersion: 'v1', createdAt: new Date(NOW_MS - 600_000) },
+        { imageVersion: 'v4', createdAt: new Date(NOW_MS - 300_000) },
+        { imageVersion: 'v3', createdAt: new Date(NOW_MS - 400_000) },
+        { imageVersion: 'v5', createdAt: new Date(NOW_MS - 200_000) },
+        { imageVersion: 'v2', createdAt: new Date(NOW_MS - 500_000) },
+      ];
+      const vms = [
+        { state: 'SUSPENDED', imageVersion: 'v2' },
+        { state: 'TERMINATED', imageVersion: 'v3' },
+      ];
+
+      expect(planImagePrune(versions, vms, ['v1'], 2)).toEqual(['v3', 'v4']);
+    });
+
+    it('keeps a version a RUNNING VM is on', () => {
+      const versions = [
+        { imageVersion: 'v1', createdAt: new Date(NOW_MS - 300_000) },
+        { imageVersion: 'v2', createdAt: new Date(NOW_MS - 200_000) },
+        { imageVersion: 'v3', createdAt: new Date(NOW_MS - 100_000) },
+      ];
+
+      expect(
+        planImagePrune(
+          versions,
+          [{ state: 'RUNNING', imageVersion: 'v1' }],
+          [],
+          1,
+        ),
+      ).toEqual(['v2']);
+    });
+  });
+
+  it('deletes the oldest ACTIVE version past the default of 2 kept, one per sweep', async () => {
+    setVersions(activeVersions(4));
 
     await handler();
 
-    const delCalls = mvmMock.commandCalls(DeleteMicrovmImageVersionCommand);
-    expect(delCalls).toHaveLength(1);
-    expect(delCalls[0].args[0].input.imageVersion).toBe('v2');
+    expect(deletedVersions()).toEqual([
+      { image: IMAGE_ARN_DEFAULT, version: 'v1' },
+    ]);
+  });
+
+  it('keeps the pinned, newest and in-use ACTIVE versions, and deletes the oldest of the rest', async () => {
+    setEnv({
+      KEEP_IMAGE_VERSIONS: '2',
+      SIZE_CLASSES_JSON: JSON.stringify({
+        microvm: { imageArn: IMAGE_ARN_DEFAULT, imageVersion: 'v1' },
+      }),
+    });
+    setVersions(activeVersions(6));
+    setImageVms([
+      { microvmId: 'mvm-warm', state: 'SUSPENDED', imageVersion: 'v2' },
+      { microvmId: 'mvm-old', state: 'TERMINATED', imageVersion: 'v3' },
+    ]);
+
+    await handler();
+
+    expect(deletedVersions()).toEqual([
+      { image: IMAGE_ARN_DEFAULT, version: 'v3' },
+    ]);
+  });
+
+  it('deletes at most one version per image per sweep, across every image', async () => {
+    setEnv({
+      SIZE_CLASSES_JSON: JSON.stringify({
+        microvm: { imageArn: IMAGE_ARN_DEFAULT },
+        large: { imageArn: IMAGE_ARN_LARGE },
+      }),
+    });
+    setVersions(activeVersions(6));
+    setVersions(activeVersions(5, IMAGE_ARN_LARGE), IMAGE_ARN_LARGE);
+    const logSpy = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+
+    await handler();
+
+    expect(deletedVersions()).toEqual(
+      expect.arrayContaining([
+        { image: IMAGE_ARN_DEFAULT, version: 'v1' },
+        { image: IMAGE_ARN_LARGE, version: 'v1' },
+      ]),
+    );
+    expect(deletedVersions()).toHaveLength(2);
+    expect(sweepCounters(logSpy).imageVersionsPruned).toBe(2);
+
+    logSpy.mockRestore();
+  });
+
+  it('logs a ConflictException as image-busy without counting it in errors, and still prunes the other image', async () => {
+    setEnv({
+      SIZE_CLASSES_JSON: JSON.stringify({
+        microvm: { imageArn: IMAGE_ARN_DEFAULT },
+        large: { imageArn: IMAGE_ARN_LARGE },
+      }),
+    });
+    setVersions(activeVersions(3));
+    setVersions(activeVersions(3, IMAGE_ARN_LARGE), IMAGE_ARN_LARGE);
+    mvmMock.on(DeleteMicrovmImageVersionCommand).callsFake((input) => {
+      if (input.imageIdentifier === IMAGE_ARN_DEFAULT) {
+        throw Object.assign(
+          new Error('MicroVM Image is already in state: UPDATING'),
+          { name: 'ConflictException' },
+        );
+      }
+      return {
+        imageIdentifier: input.imageIdentifier,
+        imageVersion: input.imageVersion,
+        state: 'DELETING',
+      };
+    });
+    const logSpy = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+
+    await handler();
+
+    const counters = sweepCounters(logSpy);
+    expect(counters.errors).toBe(0);
+    expect(counters.imageVersionsPruned).toBe(1);
+    const busy = logSpy.mock.calls
+      .map((c) => {
+        try {
+          return JSON.parse(String(c[0])) as Record<string, unknown>;
+        } catch {
+          return undefined;
+        }
+      })
+      .find((l) => l?.scope === 'prune' && l.action === 'image-busy');
+    expect(busy).toMatchObject({ imageArn: IMAGE_ARN_DEFAULT, version: 'v1' });
+
+    logSpy.mockRestore();
+  });
+
+  it('deletes nothing from an image whose VMs cannot be listed', async () => {
+    setVersions(activeVersions(4));
+    mvmMock
+      .on(ListMicrovmsCommand, { imageIdentifier: IMAGE_ARN_DEFAULT })
+      .rejects(new Error('boom: list failed'));
+    const logSpy = jest
+      .spyOn(console, 'log')
+      .mockImplementation(() => undefined);
+
+    await handler();
+
+    expect(deletedVersions()).toEqual([]);
+    expect(sweepCounters(logSpy).errors).toBeGreaterThanOrEqual(1);
+
+    logSpy.mockRestore();
+  });
+
+  it('deletes nothing from an image with a live VM that reports no imageVersion', async () => {
+    setVersions(activeVersions(4));
+    setImageVms([{ microvmId: 'mvm-unknown', state: 'SUSPENDED' }]);
+
+    await handler();
+
+    expect(deletedVersions()).toEqual([]);
+  });
+
+  it('still prunes when only a TERMINATED VM lacks an imageVersion', async () => {
+    setVersions(activeVersions(4));
+    setImageVms([{ microvmId: 'mvm-gone', state: 'TERMINATED' }]);
+
+    await handler();
+
+    expect(deletedVersions()).toEqual([
+      { image: IMAGE_ARN_DEFAULT, version: 'v1' },
+    ]);
   });
 });
 
@@ -1647,37 +1829,37 @@ describe('per-item error isolation', () => {
   });
 
   it('an image-version delete throwing does not stop pruning the rest, and is counted in the errors metric', async () => {
-    mvmMock.on(ListMicrovmImageVersionsCommand).resolves({
-      items: [
-        {
-          baseImageArn: 'arn:aws:lambda:us-east-1:1:microvm-image:base',
-          buildRoleArn: 'arn:aws:iam::1:role/build',
-          codeArtifact: { uri: 's3://bucket/key' },
-          imageArn: IMAGE_ARN_DEFAULT,
-          imageVersion: 'v2',
-          state: 'SUCCESSFUL' as const,
-          status: 'INACTIVE' as const,
-          createdAt: new Date(NOW_MS - 20_000),
-        },
-        {
-          baseImageArn: 'arn:aws:lambda:us-east-1:1:microvm-image:base',
-          buildRoleArn: 'arn:aws:iam::1:role/build',
-          codeArtifact: { uri: 's3://bucket/key' },
-          imageArn: IMAGE_ARN_DEFAULT,
-          imageVersion: 'v1',
-          state: 'SUCCESSFUL' as const,
-          status: 'INACTIVE' as const,
-          createdAt: new Date(NOW_MS - 30_000),
-        },
-      ],
+    const imageArnLarge =
+      'arn:aws:lambda:us-east-1:1:microvm-image:large-image';
+    setEnv({
+      KEEP_IMAGE_VERSIONS: '1',
+      SIZE_CLASSES_JSON: JSON.stringify({
+        microvm: { imageArn: IMAGE_ARN_DEFAULT },
+        large: { imageArn: imageArnLarge },
+      }),
     });
-    setEnv({ KEEP_IMAGE_VERSIONS: '0' });
+    for (const imageArn of [IMAGE_ARN_DEFAULT, imageArnLarge]) {
+      mvmMock
+        .on(ListMicrovmImageVersionsCommand, { imageIdentifier: imageArn })
+        .resolves({
+          items: ['v1', 'v2'].map((imageVersion, i) => ({
+            baseImageArn: 'arn:aws:lambda:us-east-1:1:microvm-image:base',
+            buildRoleArn: 'arn:aws:iam::1:role/build',
+            codeArtifact: { uri: 's3://bucket/key' },
+            imageArn,
+            imageVersion,
+            state: 'SUCCESSFUL' as const,
+            status: 'ACTIVE' as const,
+            createdAt: new Date(NOW_MS - (30_000 - i * 10_000)),
+          })),
+        });
+    }
     mvmMock.on(DeleteMicrovmImageVersionCommand).callsFake((input) => {
-      if (input.imageVersion === 'v2') {
+      if (input.imageIdentifier === IMAGE_ARN_DEFAULT) {
         throw new Error('boom: delete failed');
       }
       return {
-        imageIdentifier: IMAGE_ARN_DEFAULT,
+        imageIdentifier: input.imageIdentifier,
         imageVersion: input.imageVersion,
         state: 'DELETING',
       };
@@ -1689,8 +1871,8 @@ describe('per-item error isolation', () => {
     await handler();
 
     const delCalls = mvmMock.commandCalls(DeleteMicrovmImageVersionCommand);
-    expect(delCalls.map((c) => c.args[0].input.imageVersion)).toEqual(
-      expect.arrayContaining(['v1', 'v2']),
+    expect(delCalls.map((c) => c.args[0].input.imageIdentifier)).toEqual(
+      expect.arrayContaining([IMAGE_ARN_DEFAULT, imageArnLarge]),
     );
 
     const parsed = sweepCounters(logSpy) as {
