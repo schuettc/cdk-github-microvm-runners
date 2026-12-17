@@ -342,6 +342,15 @@ launch picks up the newest version, while VMs already running keep the version
 they booted from, and the janitor prunes old versions as it sweeps. Nothing you
 can change about an image causes CloudFormation to replace it.
 
+Each version is a full memory snapshot, billed for storage, so the janitor
+keeps only the versions something needs: the one the launcher uses, the newest
+`keepImageVersions` (2 by default), and any version a VM that isn't terminated
+is on, warm-pool VMs included. Every other version is deleted, whatever its
+status. Each delete puts the image in `UPDATING` for a moment, so a sweep
+deletes at most one version per image, and a backlog clears one version per
+image per sweep. An image whose VMs the janitor can't read is left alone that
+sweep.
+
 That is deliberate, and it is why the name holds still. `Name` is the only
 property of the underlying resource whose change forces a replacement, and a
 replacement is the only way a deploy can fail with:

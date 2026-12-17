@@ -68,7 +68,9 @@ import {
   getMicrovm,
   listImageVersions,
   listRunnerSetVms,
+  listVmsForImage,
   terminateMicrovm,
+  type ImageVm,
   type RunnerSetVm,
 } from './shared/microvm-client.js';
 import { RUNNER_NAME_PREFIX } from './shared/runner-naming.js';
@@ -1485,41 +1487,143 @@ async function reconcileTable(ctx: JanitorContext): Promise<void> {
   }
 }
 
+/** What {@link planImagePrune} reads of an image version. */
+interface PrunableVersion {
+  imageVersion?: string;
+  createdAt?: Date;
+}
+
+/** What {@link planImagePrune} reads of a MicroVM on the image. */
+interface PrunableVm {
+  state?: string;
+  imageVersion?: string;
+}
+
 /**
- * Prune MicroVM image versions beyond `KEEP_IMAGE_VERSIONS` (default 5):
- * the newest N versions (by `createdAt`) are always kept regardless of
- * status; only `INACTIVE` versions older than that are deleted. `ACTIVE`
- * versions are never deleted even beyond the newest N (an operator may
- * have manually re-activated an older version; deleting a version
- * `RunMicrovm` can still launch from is not this sweep's call to make).
+ * The image versions to delete, oldest first by `createdAt`. A version is
+ * kept when any of these holds, and deleted otherwise whatever its status
+ * (every MicroVM image version is `ACTIVE`, so status says nothing about
+ * need):
+ * - it is `pinned`: some size class's `imageVersion` in `SIZE_CLASSES_JSON`,
+ *   the version the launcher uses;
+ * - it is among the newest `keep` by `createdAt`;
+ * - a VM that isn't `TERMINATED` is on it: a running VM, or a suspended warm
+ *   VM that resumes on that version and could not without it.
+ *
+ * Pure, so tests can call it directly. The caller is responsible for not
+ * calling it when a live VM's version is unknown (see `pruneImageVersions`).
+ */
+export function planImagePrune(
+  versions: PrunableVersion[],
+  vms: PrunableVm[],
+  pinned: Iterable<string>,
+  keep: number,
+): string[] {
+  const time = (v: PrunableVersion) =>
+    v.createdAt ? v.createdAt.getTime() : 0;
+  const newestFirst = versions
+    .filter((v): v is PrunableVersion & { imageVersion: string } =>
+      Boolean(v.imageVersion),
+    )
+    .sort((a, b) => time(b) - time(a));
+  const kept = new Set<string>(pinned);
+  for (const v of newestFirst.slice(0, Math.max(0, keep))) {
+    kept.add(v.imageVersion);
+  }
+  for (const vm of vms) {
+    if (vm.state !== 'TERMINATED' && vm.imageVersion) {
+      kept.add(vm.imageVersion);
+    }
+  }
+  return newestFirst
+    .filter((v) => !kept.has(v.imageVersion))
+    .map((v) => v.imageVersion)
+    .reverse();
+}
+
+/**
+ * Prune each runner-set image's versions by need, not by status: keep the
+ * pinned version, the newest `KEEP_IMAGE_VERSIONS` (default 2) and any version
+ * a VM that isn't `TERMINATED` is on, and delete the rest (see
+ * {@link planImagePrune}).
+ *
+ * At most ONE version per image per sweep, the oldest deletable: each delete
+ * puts the image in `UPDATING`, and a second delete meanwhile is refused with a
+ * `ConflictException`. That exception (also thrown while a build or deploy is
+ * updating the image) is logged as `image-busy` and not counted in `errors`;
+ * the next sweep tries again, so a backlog clears one version per image per
+ * sweep. An image whose VMs can't be listed, or with a live VM that reports no
+ * `imageVersion`, is skipped this sweep: deleting a version a suspended VM
+ * needs leaves that VM unable to resume.
  */
 async function pruneImageVersions(
   ctx: JanitorContext,
   keepVersions: number,
 ): Promise<void> {
+  const sizeClasses = Object.values(readSizeClasses());
   for (const imageArn of runnerSetImageArns()) {
     const versions = await listImageVersions(imageArn);
-    const sorted = [...versions].sort((a, b) => {
-      const at = a.createdAt ? a.createdAt.getTime() : 0;
-      const bt = b.createdAt ? b.createdAt.getTime() : 0;
-      return bt - at;
-    });
-    for (const v of sorted.slice(keepVersions)) {
-      if (v.status === 'INACTIVE' && v.imageVersion) {
-        try {
-          await deleteImageVersion(imageArn, v.imageVersion);
-          ctx.metrics.imageVersionsPruned += 1;
-        } catch (err) {
-          ctx.metrics.errors += 1;
-          console.log(
-            JSON.stringify({
-              scope: 'prune',
-              version: v.imageVersion,
-              err: serializeError(err),
-            }),
-          );
-        }
+    let vms: ImageVm[];
+    try {
+      vms = await listVmsForImage(imageArn);
+    } catch (err) {
+      ctx.metrics.errors += 1;
+      console.log(
+        JSON.stringify({
+          scope: 'prune',
+          action: 'vms-unreadable',
+          imageArn,
+          err: serializeError(err),
+        }),
+      );
+      continue;
+    }
+    const unknown = vms.find(
+      (vm) => vm.state !== 'TERMINATED' && !vm.imageVersion,
+    );
+    if (unknown) {
+      console.log(
+        JSON.stringify({
+          scope: 'prune',
+          action: 'vm-version-unknown',
+          imageArn,
+          microvmId: unknown.microvmId,
+        }),
+      );
+      continue;
+    }
+    const pinned = sizeClasses.flatMap((e) =>
+      e.imageArn === imageArn && e.imageVersion ? [e.imageVersion] : [],
+    );
+    const [oldest] = planImagePrune(versions, vms, pinned, keepVersions);
+    if (!oldest) {
+      continue;
+    }
+    try {
+      await deleteImageVersion(imageArn, oldest);
+      ctx.metrics.imageVersionsPruned += 1;
+    } catch (err) {
+      if (err instanceof Error && err.name === 'ConflictException') {
+        console.log(
+          JSON.stringify({
+            scope: 'prune',
+            action: 'image-busy',
+            imageArn,
+            version: oldest,
+            err: serializeError(err),
+          }),
+        );
+        continue;
       }
+      ctx.metrics.errors += 1;
+      console.log(
+        JSON.stringify({
+          scope: 'prune',
+          imageArn,
+          version: oldest,
+          err: serializeError(err),
+        }),
+      );
     }
   }
 }
@@ -2124,7 +2228,7 @@ export async function handler(): Promise<void> {
     );
   }
   try {
-    await pruneImageVersions(ctx, numEnv('KEEP_IMAGE_VERSIONS', 5));
+    await pruneImageVersions(ctx, numEnv('KEEP_IMAGE_VERSIONS', 2));
   } catch (err) {
     ctx.metrics.errors += 1;
     console.error(

@@ -434,6 +434,47 @@ export async function listSuspendedVmsForImage(
   return result;
 }
 
+/** A MicroVM on one image, as the janitor's image-version prune needs it. */
+export interface ImageVm {
+  /** The MicroVM's id. */
+  readonly microvmId?: string;
+  /** Its lifecycle state; missing is treated as not `TERMINATED` by callers. */
+  readonly state?: string;
+  /** The image version the VM is on: a version a live VM is on must not be deleted. */
+  readonly imageVersion?: string;
+}
+
+/**
+ * List every MicroVM on `imageArn`, whatever its state, keeping each one's
+ * `state` and `imageVersion`, which `listRunnerSetVms` drops. Uses
+ * `ListMicrovms`' server-side `imageIdentifier` filter (see
+ * `listSuspendedVmsForImage`) and the same per-page throttle retry. An item
+ * reporting another image is skipped as a belt-and-braces check; an item with
+ * no `imageArn` is kept, since dropping a VM could let its version be pruned.
+ */
+export async function listVmsForImage(imageArn: string): Promise<ImageVm[]> {
+  const result: ImageVm[] = [];
+  let nextToken: string | undefined;
+  do {
+    const res = await sendListMicrovmsWithRetry({
+      imageIdentifier: imageArn,
+      nextToken,
+    });
+    for (const item of res.items ?? []) {
+      if (item.imageArn && item.imageArn !== imageArn) {
+        continue;
+      }
+      result.push({
+        microvmId: item.microvmId,
+        state: item.state,
+        imageVersion: item.imageVersion,
+      });
+    }
+    nextToken = res.nextToken;
+  } while (nextToken);
+  return result;
+}
+
 /**
  * Fetch a single MicroVM by id, or `undefined` if it no longer exists
  * (`ResourceNotFoundException`) OR the response is missing a field this

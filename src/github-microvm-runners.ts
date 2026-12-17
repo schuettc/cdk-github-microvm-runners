@@ -354,7 +354,14 @@ export interface GithubMicrovmRunnersProps {
   readonly additionalRegions?: string[];
   /** How many seconds a registered runner may sit idle before the janitor's two-strike sweep treats it as stuck. @default 600 */
   readonly idleRunnerGraceSeconds?: number;
-  /** How many MicroVM image versions to keep per runner class. The janitor prunes inactive versions past this count. @default 5 */
+  /**
+   * How many of each image's newest versions the janitor always keeps.
+   *
+   * It also keeps the version the launcher uses and any version a MicroVM that
+   * isn't terminated is on, and deletes every other version whatever its
+   * status, at most one per image per sweep.
+   * @default 2
+   */
   readonly keepImageVersions?: number;
   /**
    * Re-launch jobs that are still waiting for a runner they never got. This is
@@ -554,7 +561,7 @@ export class GithubMicrovmRunnersMetrics {
     return this.emfMetric('suspectsCleared');
   }
 
-  /** Janitor sweep count: inactive MicroVM image versions pruned past `keepImageVersions`. */
+  /** Janitor sweep count: MicroVM image versions deleted because none of the launcher, the newest `keepImageVersions` or a live VM needs them (at most one per image per sweep). */
   public imageVersionsPruned(): cloudwatch.Metric {
     return this.emfMetric('imageVersionsPruned');
   }
@@ -1294,7 +1301,7 @@ export class GithubMicrovmRunners extends Construct {
     // that would carve capacity out of the account's shared concurrency pool.
     const webhookReservedConcurrency = props.webhookReservedConcurrency;
     const idleRunnerGraceSeconds = props.idleRunnerGraceSeconds ?? 600;
-    const keepImageVersions = props.keepImageVersions ?? 5;
+    const keepImageVersions = props.keepImageVersions ?? 2;
     const recoverStuckLaunches = props.recoverStuckLaunches ?? true;
     // Opt-in, default off: CloudWatch bills custom metrics per metric per
     // month and the launcher/warm-pool metrics multiply by runner class (see

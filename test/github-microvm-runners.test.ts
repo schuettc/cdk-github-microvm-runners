@@ -765,12 +765,26 @@ describe('GithubMicrovmRunners: overrides change the template', () => {
     });
   });
 
+  it('keeps 2 image versions by default', () => {
+    const stack = newStack();
+    mkRunners(stack, 'Runners', minimalProps(stack));
+    const template = Template.fromStack(stack);
+
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: {
+        Variables: Match.objectLike({
+          KEEP_IMAGE_VERSIONS: '2',
+        }),
+      },
+    });
+  });
+
   it('respects idleRunnerGraceSeconds and keepImageVersions', () => {
     const stack = newStack();
     mkRunners(stack, 'Runners', {
       ...minimalProps(stack),
       idleRunnerGraceSeconds: 120,
-      keepImageVersions: 2,
+      keepImageVersions: 7,
     });
     const template = Template.fromStack(stack);
 
@@ -778,7 +792,7 @@ describe('GithubMicrovmRunners: overrides change the template', () => {
       Environment: {
         Variables: Match.objectLike({
           GRACE_SECONDS: '120',
-          KEEP_IMAGE_VERSIONS: '2',
+          KEEP_IMAGE_VERSIONS: '7',
         }),
       },
     });
